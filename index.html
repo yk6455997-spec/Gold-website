@@ -1,0 +1,70 @@
+<!doctype html><html lang="ur-Latn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ppkr Momentum</title>
+<style>body{margin:auto;max-width:900px;background:#07111f;color:#e6eaf2;font:14px system-ui}div,p{box-sizing:border-box}
+#bar{position:sticky;top:0;background:#0e1c30;padding:10px 12px;z-index:2}button{background:#0e1c30;color:#e6eaf2;border:1px solid #1e3352;border-radius:8px;padding:10px}
+#list button{display:block;width:calc(100% - 24px);margin:6px 12px;text-align:left;line-height:1.6}.g{color:#19c98b}.r{color:#f6465d}.m{color:#8b98ad}
+#tf{display:flex;gap:6px;padding:8px 12px}#tf button{flex:1}#tf .a{background:#3b82f6}canvas{width:100%;height:380px;display:block}#plan{padding:4px 12px;line-height:1.7}h3{margin:14px 12px 4px}</style></head><body>
+<div id="bar">Binance se coins aa rahe hain...</div>
+<div style="display:flex;gap:8px;padding:8px 12px 0"><label style="flex:1">Balance $<br><input id="bal" type="number" style="width:100%"></label><label style="flex:1">Risk % (max 2)<br><input id="rp" type="number" style="width:100%"></label></div><div id="guard" style="padding:6px 12px"></div><h3 id="name">Chart</h3><div id="tf"></div><canvas id="cv"></canvas><div id="plan" class="m">Neeche kisi coin ko dabayein.</div>
+<h3>Tez volume wale trending coins (live)</h3><div id="list" class="m">Scan ho raha hai...</div>
+<script>
+const $=i=>document.getElementById(i),API='https://fapi.binance.com/fapi/v1/',WS='wss://fstream.binance.com/market/';
+const sleep=m=>new Promise(r=>setTimeout(r,m)),f=v=>+v.toPrecision(5)+'';
+let T={},found=[],sym=null,tf='5m',C=[],ws,plan=null,ac,seen={},busy='';
+async function get(p){const r=await fetch(API+p);if(!r.ok)throw new Error(r.status);return r.json()}
+const kl=async(s,t,n)=>(await get(`klines?symbol=${s}&interval=${t}&limit=${n}`)).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
+const ema=(c,n)=>{let e=c[0].c;return c.map(k=>e+=(k.c-e)*2/(n+1))};
+const atr=c=>{const a=c.slice(-14);return a.reduce((s,k)=>s+k.h-k.l,0)/a.length};
+/* trend: EMA tarteeb, 1 ghante ki chaal, seedha-pan aur volume */
+function trend(c){const n=c.length-1,e9=ema(c,9)[n],e21=ema(c,21)[n],e50=ema(c,50)[n],w=c.slice(-13),mv=w[12].c-w[0].c,path=w.slice(1).reduce((s,k,i)=>s+Math.abs(k.c-w[i].c),0),
+ eff=Math.abs(mv)/(path||1),pct=mv/w[0].c*100,avg=c.slice(-23,-3).reduce((s,k)=>s+k.v,0)/20,vol=c.slice(-3).reduce((s,k)=>s+k.v,0)/3/(avg||1),
+ d=e9>e21&&e21>e50&&mv>0?1:e9<e21&&e21<e50&&mv<0?-1:0;
+ return d&&Math.abs(pct)>=1.2&&eff>=.4&&vol>=1.3?{d,pct,vol,eff,score:Math.abs(pct)*eff*Math.min(vol,4)}:null}
+/* 2 strategies, sirf band candle par, trend ki taraf */
+function signal(c){const n=c.length-1;if(n<60)return null;const k=c[n],p=c[n-1],E9=ema(c,9),E21=ema(c,21),E50=ema(c,50),d=E9[n]>E21[n]&&E21[n]>E50[n]?1:E9[n]<E21[n]&&E21[n]<E50[n]?-1:0;if(!d)return null;
+ const w=c.slice(n-20,n),av=w.reduce((s,x)=>s+x.v,0)/20,A=atr(c),body=d*(k.c-k.o),strong=body>0&&body>=.5*(k.h-k.l),level=d>0?Math.max(...w.map(x=>x.h)):Math.min(...w.map(x=>x.l));let name;
+ if(strong&&d*(k.c-level)>0&&k.v>1.5*av&&d*(k.c-E21[n])<2.5*A)name='Volume Breakout';
+ else if(strong&&d*((d>0?p.l:p.h)-E9[n-1])<=0&&d*(k.c-E9[n])>0&&k.v>av)name='EMA Pullback';
+ if(!name)return null;const sw=d>0?Math.min(...c.slice(-8).map(x=>x.l)):Math.max(...c.slice(-8).map(x=>x.h)),R=Math.max(d*(k.c-sw)+.5*A,1.5*A);
+ if(R>3.5*A)return null;return{d,name,e:k.c,sl:k.c-d*R,t1:k.c+d*1.5*R,t2:k.c+d*2.5*R,t:k.t}}
+/* isi coin par record, fees samet */
+function test(c,name){let r=0,n=0,w=0;for(let i=100;i<c.length-2;i++){const s=signal(c.slice(i-99,i+1));if(!s||s.name!==name)continue;const R=Math.abs(s.e-s.sl);let half=0;
+ for(let j=i+1;j<c.length;j++){const k=c[j],bad=s.d>0?k.l:k.h,good=s.d>0?k.h:k.l,stop=half?s.e:s.sl;let x=null;
+  if(s.d*(bad-stop)<=0)x=half?.75:-1;else if(s.d*(good-s.t2)>=0)x=2;else if(s.d*(good-s.t1)>=0)half=1;
+  if(x!==null){x-=s.e*.001/R;r+=x;n++;x>0&&w++;i=j;break}}}return{n,r,w:n?Math.round(w/n*100):0}}
+function beep(){if(!ac)return;const o=ac.createOscillator();o.connect(ac.destination);o.frequency.value=1000;o.start();o.stop(ac.currentTime+.4);navigator.vibrate&&navigator.vibrate(300)}
+document.addEventListener('pointerdown',()=>{ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume()});
+async function scan(){try{const list=Object.keys(T).filter(s=>T[s].q>=2e7),out=[];let i=0;const b=(await kl('BTCUSDT','15m',99)).slice(0,-1),n=b.length-1;btc=ema(b,9)[n]>ema(b,21)[n]?1:-1;
+ for(const s of list){busy=`Scan ${++i}/${list.length}`;try{const c=(await kl(s,'5m',99)).slice(0,-1),t=trend(c);if(t){let sg=signal(c);if(sg&&s!=='BTCUSDT'&&btc===-sg.d)sg=null;let h=null;if(sg){h=test(await kl(s,'5m',1000),sg.name);const had=log.some(q=>q.s===s&&q.st==='open');sg.ok=h.n>=8&&h.r>0&&(had||!lock());sg.h=h;
+   if(sg.ok&&!had&&seen[s]!==sg.t){seen[s]=sg.t;log.push({s,d:sg.d,e:sg.e,sl:sg.sl,t1:sg.t1,day:today(),st:'open'});save();beep()}}out.push({s,...t,sg})}}catch(e){if(e.message==='429'||e.message==='418')throw e}await sleep(80)}
+ found=out.sort((a,b)=>(!!(b.sg&&b.sg.ok)-!!(a.sg&&a.sg.ok))||b.score-a.score);render();busy=`${list.length} coin dekhe · ${new Date().toLocaleTimeString()}`;setTimeout(scan,30000)}
+ catch(e){busy='Binance limit ya network masla, 2 minute baad dobara';setTimeout(scan,12e4)}}
+function render(){$('list').innerHTML=found.length?found.map(x=>`<button data-s="${x.s}"><b class="${x.d>0?'g':'r'}">${x.d>0?'▲ UPTREND':'▼ DOWNTREND'} ${x.s}</b><br>1 ghanta ${x.pct.toFixed(1)}% · volume ${x.vol.toFixed(1)}x<br>${x.sg?(x.sg.ok?`✅ TRADE: ${x.d>0?'BUY':'SELL'} · ${x.sg.name}`:`⚠ ${x.sg.name} bana, record kamzor: trade na lein`):'<span class="m">Entry ka intezar</span>'}</button>`).join(''):'Abhi koi coin tez aur saaf trend mein nahi.'}
+function draw(){const cv=$('cv'),x=cv.getContext('2d'),W=cv.width=cv.clientWidth*2,H=cv.height=760,c=C.slice(-70);if(!c.length)return;const P=plan,all=c.flatMap(k=>[k.h,k.l]).concat(P?[P.sl,P.t2]:[]),mx=Math.max(...all),mn=Math.min(...all),Y=v=>30+(mx-v)/(mx-mn||1)*(H-60),R=W-130,s=R/74;
+ if(P){const z=(a,b,col)=>{x.fillStyle=col;x.fillRect(R*.6,Math.min(Y(a),Y(b)),R*.4,Math.abs(Y(a)-Y(b)))};z(P.e,P.t2,'#19c98b33');z(P.e,P.sl,'#f6465d40')}
+ c.forEach((k,i)=>{const X=i*s+s/2;x.strokeStyle=x.fillStyle=k.c>=k.o?'#19c98b':'#f6465d';x.lineWidth=2;x.beginPath();x.moveTo(X,Y(k.h));x.lineTo(X,Y(k.l));x.stroke();x.fillRect(X-s*.35,Y(Math.max(k.o,k.c)),s*.7,Math.max(2,Math.abs(Y(k.o)-Y(k.c))))});
+ [[9,'#5b8cff'],[21,'#a974ff']].forEach(([n,col])=>{const E=ema(C,n).slice(-70);x.strokeStyle=col;x.beginPath();E.forEach((v,i)=>i?x.lineTo(i*s+s/2,Y(v)):x.moveTo(s/2,Y(v)));x.stroke()});
+ x.font='22px system-ui';const L=(t,v,col)=>{x.fillStyle=x.strokeStyle=col;x.setLineDash([8,6]);x.beginPath();x.moveTo(R*.6,Y(v));x.lineTo(R,Y(v));x.stroke();x.setLineDash([]);x.fillText(t+' '+f(v),R*.6+6,Y(v)-6)};
+ if(P){L('ENTRY',P.e,'#fff');L('SL',P.sl,'#f6465d');L('TP1',P.t1,'#19c98b');L('TP2',P.t2,'#19c98b')}
+ const l=c[c.length-1];x.fillStyle='#e6eaf2';x.fillText(f(l.c),R+8,Y(l.c))}
+async function open_(s){sym=s;$('name').textContent=s+' · '+tf;if(ws){ws.onmessage=null;ws.close()}C=await kl(s,tf,200);if(s!==sym)return;
+ const x=found.find(a=>a.s===s),p=x&&x.sg;plan=p&&p.ok?p:null;
+ $('plan').innerHTML=plan?`<b class="${p.d>0?'g':'r'}">${p.d>0?'BUY (LONG)':'SELL (SHORT)'} · ${p.name} · 5m</b><br>Entry ${f(p.e)}<br>SL ${f(p.sl)}<br>TP1 ${f(p.t1)} (aadha band, SL entry par)<br>TP2 ${f(p.t2)}<br><span class="m">Is coin par ${p.h.n} purane trade, win ${p.h.w}%, net ${p.h.r.toFixed(1)}R. </span><div id="sz"></div>`:'<span class="m">Is coin par abhi pakka trade nahi. Sirf chart dekhein.</span>';
+ draw();ws=new WebSocket(WS+`ws/${s.toLowerCase()}@kline_${tf}`);ws.onmessage=e=>{const k=JSON.parse(e.data).k,o={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.v},l=C[C.length-1];l&&l.t===o.t?C[C.length-1]=o:C.push(o);draw()}}
+['1m','5m','15m','1h'].forEach(t=>{const b=document.createElement('button');b.textContent=t;if(t===tf)b.className='a';b.onclick=()=>{tf=t;[...$('tf').children].forEach(y=>y.className=y===b?'a':'');sym&&open_(sym)};$('tf').append(b)});
+$('list').onclick=e=>{const b=e.target.closest('[data-s]');if(b){open_(b.dataset.s);scrollTo(0,0)}};
+function live(){const w=new WebSocket(WS+'ws/!miniTicker@arr');w.onmessage=e=>JSON.parse(e.data).forEach(t=>{if(T[t.s])(T[t.s].q=+t.q,T[t.s].p=+t.c)});w.onclose=()=>setTimeout(live,3000)}
+async function start(){try{(await get('ticker/24hr')).forEach(t=>{if(t.symbol.endsWith('USDT')&&!t.symbol.includes('_'))T[t.symbol]={q:+t.quoteVolume}});live();scan()}catch(e){busy='Binance se data nahi aaya, dobara koshish...';setTimeout(start,10000)}}
+setInterval(()=>$('bar').textContent=(busy||'Binance se jor raha hai...')+' · awaaz ke liye ek dafa tap',500);start();
+let btc=0,log=[];try{log=JSON.parse(localStorage.rlog||'[]')}catch(e){}
+const today=()=>new Date().toDateString(),save=()=>localStorage.rlog=JSON.stringify(log.slice(-100));
+function lock(){const d=log.filter(t=>t.day===today());
+ if(d.filter(t=>t.st==='sl').length>=2)return'Aaj 2 SL ho chuke. Kal tak koi naya trade nahi.';
+ if(d.length>=5)return'Aaj ke 5 signal poore. Kal tak band.';
+ if(log.filter(t=>t.st==='open').length>=2)return'2 signal khule hain. Pehle unke band hone ka intezar.';return''}
+['bal','rp'].forEach(i=>{$(i).value=localStorage[i]||(i==='bal'?100:1);$(i).oninput=()=>localStorage[i]=$(i).value});
+setInterval(()=>{log.forEach(t=>{const p=T[t.s]&&T[t.s].p;if(t.st!=='open'||!p)return;if(t.d*(p-t.sl)<=0)t.st='sl';else if(t.d*(p-t.t1)>=0)t.st='tp';else return;save();beep()});
+ const d=log.filter(t=>t.day===today()),w=lock();
+ $('guard').innerHTML=`<span class="${w?'r':'m'}">${w?'🔒 '+w:'Aaj: '+d.length+' signal · '+d.filter(t=>t.st==='tp').length+' TP1 · '+d.filter(t=>t.st==='sl').length+' SL'}</span>`;
+ const z=$('sz');if(!z||!plan)return;const bal=+$('bal').value,r=Math.min(+$('rp').value||1,2),R=Math.abs(plan.e-plan.sl),q=bal*r/100/R,val=q*plan.e,lev=Math.max(1,Math.ceil(val/bal)),p=T[sym]&&T[sym].p,gone=p?plan.d*(p-plan.e)/R:0;
+ z.innerHTML=`<b>Size: ${f(q)} coin ($${val.toFixed(0)})</b> · isolated ${lev}x${lev>5?' <span class="r">(zyada leverage, size kam karein)</span>':''}<br>SL par nuqsan taqreeban $${(bal*r/100).toFixed(2)} + fees<br><b class="${gone>.3||gone<-.5?'r':'g'}">${gone>.3?'⛔ Price bhaag chuki, entry na lein':gone<-.5?'⛔ SL ke qareeb, entry na lein':'✅ Price entry ke qareeb hai'}</b><br><span class="m">Entry lete hi SL lagayein aur use door na khiskayein.</span>`},1000);
+</script></body></html>
